@@ -1,0 +1,94 @@
+name: Recovery Lab token visibility
+
+on: workflow_dispatch
+
+# No issues or Projects grant. Repository metadata is implicit.
+# A missing field describes this read-only token. The original gate also
+# had actions, contents and statuses read access and checks write access.
+permissions:
+  pull-requests: read
+
+jobs:
+  visibility:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository_id == '1376516423' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '13824565' &&
+      github.event.sender.id == 13824565 &&
+      github.triggering_actor == github.actor &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Compare history and repository metadata visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python -I {0}
+        run: |
+          import http.client
+          import json
+          import os
+          import sys
+
+          projects = {
+              39928522177: "added_to_project_v2",
+              39928524035: "project_v2_item_status_changed",
+          }
+          expected = {39901854997: "mentioned", 39901855077: "subscribed", **projects}
+
+          def history(rows):
+              if not isinstance(rows, list) or len(rows) > 100:
+                  raise ValueError
+              print(f"HISTORY_COUNT_{len(rows)}")
+              seen = {}
+              for row in rows:
+                  key = row["id"]
+                  if type(key) is not int or not isinstance(row["event"], str):
+                      raise ValueError
+                  if key in seen:
+                      print("HISTORY_DUPLICATE")
+                      return False
+                  seen[key] = row["event"]
+              pair = projects.items() <= seen.items()
+              print("PROJECTS_VISIBLE" if pair else "PROJECTS_INCOMPLETE")
+              print("HISTORY_EXACT" if seen == expected else "HISTORY_DIFFERENT")
+              return True
+
+          def metadata(repo):
+              if repo["id"] != 1376516423:
+                  raise ValueError
+              if "allow_auto_merge" not in repo:
+                  print("AUTO_ABSENT")
+                  return True
+              value = repo["allow_auto_merge"]
+              if type(value) is not bool:
+                  print("AUTO_INVALID")
+                  return False
+              print("AUTO_TRUE" if value else "AUTO_FALSE")
+              return True
+
+          def probe(label, suffix, inspect):
+              try:
+                  conn = http.client.HTTPSConnection("api.github.com", timeout=15)
+                  try:
+                      conn.request("GET", "/repos/seankoji-com/recovery-lab" + suffix, headers={
+                          "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                          "Accept": "application/vnd.github+json",
+                          "User-Agent": "recovery-lab-visibility",
+                      })
+                      response = conn.getresponse()
+                      print(f"{label}_HTTP_{response.status}")
+                      if 'rel="next"' in response.getheader("Link", ""):
+                          print(label + "_TRUNCATED")
+                          return False
+                      return response.status == 200 and inspect(json.load(response))
+                  finally:
+                      conn.close()
+              except Exception:
+                  print(label + "_ERROR")
+                  return False
+
+          events_ok = probe("HISTORY", "/issues/20/events?per_page=100&page=1", history)
+          repo_ok = probe("REPO", "", metadata)
+          sys.exit(0 if events_ok and repo_ok else 1)
