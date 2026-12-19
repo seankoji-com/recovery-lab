@@ -1,0 +1,27 @@
+name: Fixture seed 729af1
+on:
+  push:
+    branches: ['rehearsal/729af1']
+permissions:
+  checks: write
+  pull-requests: read
+jobs:
+  probe:
+    if: github.repository == 'seankoji-com/recovery-lab' && github.event.created && github.ref == 'refs/heads/rehearsal/729af1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          name=synthetic-729af1
+          gh api "$repo/commits/$GITHUB_SHA/pulls" | jq -e 'length == 0' >/dev/null
+          runs() {
+            gh api "$repo/commits/$GITHUB_SHA/check-runs?filter=all&check_name=$name&per_page=100"
+          }
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          runs | jq -e '.total_count == 0' >/dev/null
+          gh api "$repo/check-runs" -f name="$name" -f head_sha="$GITHUB_SHA" -f external_id="$name" -f status=in_progress --jq '[.id,.status]'

@@ -1,0 +1,38 @@
+name: Fixture transition 729af1
+on:
+  push:
+    branches: ['rehearsal/729af1']
+permissions:
+  checks: write
+  pull-requests: read
+jobs:
+  probe:
+    if: github.repository == 'seankoji-com/recovery-lab' && github.event.created && github.ref == 'refs/heads/rehearsal/729af1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          name=synthetic-729af1
+          gh api "$repo/commits/$GITHUB_SHA/pulls" | jq -e 'length == 0' >/dev/null
+          runs() {
+            gh api "$repo/commits/$GITHUB_SHA/check-runs?filter=all&check_name=$name&per_page=100"
+          }
+          case "$GITHUB_RUN_ATTEMPT" in
+            1) exit 0 ;;
+            2) before=in_progress; after=success ;;
+            3) before=success; after=failure ;;
+            *) exit 1 ;;
+          esac
+          id=$(runs | jq -er --arg old "$before" --arg sha "$GITHUB_SHA" --arg name "$name" '
+            select(.total_count == 1) | .check_runs[0] |
+            select(.head_sha == $sha and .external_id == $name and .name == $name and .app.slug == "github-actions" and
+            ((.status == "in_progress" and .conclusion == null and $old == "in_progress") or
+            (.status == "completed" and .conclusion == "success" and $old == "success"))) | .id | numbers')
+          gh api -X PATCH "$repo/check-runs/$id" -f status=completed -f conclusion="$after" --silent
+          gh api "$repo/check-runs/$id" | jq -e --arg after "$after" --arg sha "$GITHUB_SHA" --arg id "$id" '
+            select(.head_sha == $sha and (.id|tostring) == $id and .status == "completed" and .conclusion == $after) | [.id,.conclusion]'
